@@ -930,20 +930,16 @@ function renderLogin(){
   $('#main').innerHTML =
     '<div class="login">' +
       '<h1>' + esc(appName()) + '</h1>' +
-      '<p>起个名字、设个密码，第一次填就是注册</p>' +
+      '<p>填个名字就能用，不用先选身份；点菜、做菜随时切换。</p>' +
       '<div class="card" style="text-align:left">' +
         '<div class="row"><label>名字</label><input id="uname" value="' + esc(CONF.lastName || '') + '" placeholder="比如：妈妈、秋、爸爸" maxlength="12"></div>' +
         '<div class="row"><label>密码</label><input id="upw" type="password" placeholder="至少 2 位，自己记住" maxlength="20" onkeydown="if(event.key===\'Enter\')doLogin()"></div>' +
-        '<div class="row"><label>我是</label><div style="display:flex;gap:8px;flex:1">' +
-          '<button class="chip ' + (LOGIN_ROLE === 'member' ? 'on' : '') + '" onclick="setLoginRole(\'member\')">家人（点菜）</button>' +
-          '<button class="chip ' + (LOGIN_ROLE === 'cook' ? 'on' : '') + '" onclick="setLoginRole(\'cook\')">厨师（做菜）</button>' +
-        '</div></div>' +
         '<button class="btn" style="width:100%;margin-top:10px" onclick="doLogin()">进来</button>' +
       '</div>' +
       '<div class="loginalt">' +
         '<button onclick="openFyLogin()">用风月账号登录</button>' +
         '<i></i>' +
-        '<button onclick="openFamJoin()">家庭密码加入</button>' +
+        '<button onclick="openFamJoin()">用家庭码加入别人家</button>' +
         '<i></i>' +
         '<button onclick="openForgot()">忘记密码</button>' +
       '</div>' +
@@ -1058,10 +1054,13 @@ function renderHeader(){
         : '<button data-tab="order" class="' + (TAB==='order'?'on':'') + '" onclick="go(\'order\')">点菜' + orderBadge() + '</button>' +
           '<button data-tab="nutri" class="' + (TAB==='nutri'?'on':'') + '" onclick="go(\'nutri\')">营养</button>') +
       '<button data-tab="mine" class="' + (TAB==='mine'?'on':'') + '" onclick="go(\'mine\')">我的</button>' +
+      (CONF.role === 'cook'
+        ? '<button onclick="switchRole()" title="换成点菜界面">⇄ 点菜</button>'
+        : '<button onclick="switchRole()" title="换成做菜界面">⇄ 做菜</button>') +
     '</nav>';
 }
 function switchRole(){
-  if(CONF.role !== 'cook'){ toast('你是家人，只能点菜'); return; }
+  if(!CONF.role) return;
   CONF.role = (CONF.role === 'cook' ? 'order' : 'cook');
   saveConf(); TAB = (CONF.role === 'cook' ? 'cook' : 'order'); render(); toast('已切换成' + (CONF.role === 'cook' ? '做饭' : '点菜') + '的界面');
 }
@@ -2114,7 +2113,7 @@ function sheet(html){ $('#sheet').innerHTML = html; $('#mask').classList.add('on
 function closeSheet(){ $('#mask').classList.remove('on'); }
 $('#mask').addEventListener('click', function(e){ if(e.target === this) closeSheet(); });
 
-var APP_VERSION = '1.4.0';
+var APP_VERSION = '1.4.1';
 var NUT_R = 'week';
 
 /* ---------- 自检更新 ---------- */
@@ -2127,9 +2126,17 @@ function checkUpdate(silent){
       if(!m) throw new Error('读不到版本号');
       var remote = m[1];
       if(verNum(remote) > verNum(APP_VERSION)){
-        sheet('<h2>有新版本 <button class="close" onclick="closeSheet()">关</button></h2>' +
-          '<div class="tipbar">现在 ' + APP_VERSION + '，最新 ' + remote + '。</div>' +
-          '<button class="btn" style="width:100%;margin-top:10px" onclick="location.reload(true)">刷新到新版</button>');
+        var appLike = (location.protocol === 'file:') ||
+          (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+          !!navigator.standalone;
+        sheet('<h2>有新版本 v' + remote + ' <button class="close" onclick="closeSheet()">关</button></h2>' +
+          '<div class="tipbar">你现在是 v' + APP_VERSION + '。' +
+            (appLike ? '去官网下载最新版，装上就行，家里的数据不会丢。' : '网页版点一下刷新就到新版。') +
+          '</div>' +
+          (appLike
+            ? '<a class="btn" style="display:block;text-align:center;text-decoration:none;margin-top:10px" href="https://fenyuetongqiu.top/#/download" target="_blank" rel="noopener">去官网下载</a>'
+            : '<button class="btn" style="width:100%;margin-top:10px" onclick="location.reload(true)">刷新到新版</button>') +
+          '<button class="btn ghost" style="width:100%;margin-top:8px" onclick="closeSheet()">等会儿再说</button>');
         return remote;
       }
       if(!silent){ toast('已经是最新的 ' + APP_VERSION); }
