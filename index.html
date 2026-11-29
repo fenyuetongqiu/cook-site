@@ -465,9 +465,28 @@ var BUILTIN = {
 };
 var SYNC = {state:'off', msg:'仅本机', busy:false};
 
+/* ============ 家庭云（每个家庭一份数据，互相看不见）============ */
+var FAMAPI = 'https://1541955020-1l7btqdlx4.ap-shanghai.tencentscf.com';
+function famReq(path, body){
+  return fetch(FAMAPI + '/' + path, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body || {}),
+    cache: 'no-store'
+  }).then(function(r){
+    return r.text().then(function(t){
+      var j = null; try{ j = JSON.parse(t); }catch(e){}
+      if(!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+      return j || {};
+    });
+  });
+}
+function famReady(){ return !!(CONF.fam && CONF.fam.code && CONF.fam.pass); }
+function famCred(){ return {code: CONF.fam.code, pass: CONF.fam.pass}; }
+
 function syncTok(){ return CONF.token || BUILTIN.gh.token || ''; }
 function ghMode(){ return !!syncTok(); }
-function syncOn(){ return ghMode() || !!BUILTIN.bin; }
+function syncOn(){ return famReady() || ghMode(); }
 function syncName(){ return ghMode() ? 'GitHub 自动同步' : '自动同步'; }
 function b64enc(str){ return btoa(unescape(encodeURIComponent(str))); }
 function b64dec(b64){ return decodeURIComponent(escape(atob((b64||'').replace(/\s/g,'')))); }
@@ -548,14 +567,23 @@ function imgApiPath(){
 }
 
 function dataGet(){
+  if(famReady()){
+    return famReq('family/get', famCred()).then(function(j){ return j.data || null; });
+  }
   if(ghMode()){
     return ghCall('GET', apiPath() + '?ref=main&t=' + Date.now()).then(function(j){
       try{ return JSON.parse(b64dec(j.content)); }catch(e){ return null; }
     });
   }
-  return binGet(BUILTIN.bin);
+  return Promise.resolve(null);            // 没家庭就不碰公共桶，免得串到别人家
 }
 function dataPut(payload){
+  if(famReady()){
+    var body = {code: CONF.fam.code, pass: CONF.fam.pass, data: payload};
+    var f0 = myFam();
+    if(f0 && f0.name) body.name = f0.name;
+    return famReq('family/put', body);
+  }
   if(ghMode()){
     var body = {message: '订单更新 ' + new Date().toLocaleString('zh-CN',{hour12:false}), content: b64enc(JSON.stringify(payload)), branch: 'main'};
     return ghCall('GET', apiPath() + '?ref=main&t=' + Date.now())
@@ -565,17 +593,23 @@ function dataPut(payload){
         return ghCall('PUT', apiPath(), body);
       });
   }
-  return binPut(BUILTIN.bin, payload);
+  return Promise.reject(new Error('还没建家庭'));
 }
 function imgGet(){
+  if(famReady()){
+    return famReq('family/get_img', famCred()).then(function(j){ return j.imgs || null; });
+  }
   if(ghMode()){
     return ghCall('GET', imgApiPath() + '?ref=main&t=' + Date.now()).then(function(j){
       try{ return JSON.parse(b64dec(j.content)); }catch(e){ return null; }
     });
   }
-  return binGet(BUILTIN.binImg);
+  return Promise.resolve(null);
 }
 function imgPut(obj){
+  if(famReady()){
+    return famReq('family/put_img', {code: CONF.fam.code, pass: CONF.fam.pass, imgs: obj});
+  }
   if(ghMode()){
     var body = {message: '菜品图片 ' + new Date().toLocaleString('zh-CN',{hour12:false}), content: b64enc(JSON.stringify(obj)), branch: 'main'};
     return ghCall('GET', imgApiPath() + '?ref=main&t=' + Date.now())
@@ -585,7 +619,7 @@ function imgPut(obj){
         return ghCall('PUT', imgApiPath(), body);
       });
   }
-  return binPut(BUILTIN.binImg, obj);
+  return Promise.reject(new Error('还没建家庭'));
 }
 
 function pull(){                      // 拉远端并合并
@@ -628,6 +662,7 @@ function mergeRemote(remote){
     if(remote.tags && remote.tags.length){ S.tags = remote.tags; changed = true; }
     if(remote.ingList && remote.ingList.length){ S.ingList = remote.ingList; changed = true; }
     if(remote.fams && remote.fams.length){ S.fams = remote.fams; changed = true; }
+    if(remote.myFam && !S.myFam){ S.myFam = remote.myFam; changed = true; }
     if(remote.appName){ S.appName = remote.appName; }
     if(remote.users && typeof remote.users === 'object'){
       S.users = S.users || {};
@@ -671,7 +706,14 @@ function mergeRemote(remote){
 
 var PUSH_AGAIN = false;
 function push(){                      // 先拉、合并、再推
-  if(!syncOn()){ toast('没开同步，只存在这台设备'); return Promise.resolve(false); }
+  if(!famReady()){
+    if(myFam() && famIsOwner()){
+      return famAutoMigrate().then(function(ok){ if(ok) return push(); return false; });
+    }
+    toast('先在「我的」里建一个家庭，数据才会存云端');
+    setTimeout(function(){ openFamGate(); }, 600);
+    return Promise.resolve(false);
+  }
   if(SYNC.busy){ PUSH_AGAIN = true; return Promise.resolve(false); }
   PUSH_AGAIN = false;
   SYNC.busy = true;
@@ -682,7 +724,7 @@ function push(){                      // 先拉、合并、再推
     .catch(function(){ return null; })
     .then(function(remote){
       if(remote){ mergeRemote(remote); remoteImgsVer = Number(remote.imgsVer) || 0; }
-      snapshot = {inv:S.inv, orders:S.orders, recipes:S.recipes, seq:S.seq, ts:Math.max(Date.now(), S.ts || 0), imgsVer:S.imgsVer || 0, cats:S.cats || null, tags:S.tags || null, ingList:S.ingList || [], users:S.users || {}, del:S.del || {}, delR:S.delR || {}, fams:S.fams || [], appName:S.appName || '', v:9};
+      snapshot = {inv:S.inv, orders:S.orders, recipes:S.recipes, seq:S.seq, ts:Math.max(Date.now(), S.ts || 0), imgsVer:S.imgsVer || 0, cats:S.cats || null, tags:S.tags || null, ingList:S.ingList || [], users:S.users || {}, del:S.del || {}, delR:S.delR || {}, fams:S.fams || [], myFam:S.myFam || '', appName:S.appName || '', v:10};
       return dataPut(snapshot);
     })
     .then(function(){
@@ -2072,7 +2114,7 @@ function sheet(html){ $('#sheet').innerHTML = html; $('#mask').classList.add('on
 function closeSheet(){ $('#mask').classList.remove('on'); }
 $('#mask').addEventListener('click', function(e){ if(e.target === this) closeSheet(); });
 
-var APP_VERSION = '1.1.0';
+var APP_VERSION = '1.4.0';
 var NUT_R = 'week';
 
 /* ---------- 自检更新 ---------- */
@@ -2193,6 +2235,38 @@ function fyLogout(){
 }
 
 /* ---------- 家庭模式 ---------- */
+function openFamCode(first){
+  if(!famReady()){ toast('还没建家庭'); return; }
+  var h = '<h2>家庭码 <button class="close" onclick="closeSheet()">关</button></h2>' +
+    (first ? '<div class="tipbar">这个家的数据已经单独存起来了，别人家的东西看不见你的，你也看不见他的。</div>' : '') +
+    '<div class="card" style="padding:14px;margin-top:8px">' +
+      '<div style="font-size:13px;color:var(--ink2)">家庭码</div>' +
+      '<div style="font-size:24px;letter-spacing:2px;font-weight:700" id="famCodeTxt">' + esc(CONF.fam.code) + '</div>' +
+      '<div style="font-size:13px;color:var(--ink2);margin-top:10px">密码</div>' +
+      '<div style="font-size:20px;font-weight:700">' + esc(CONF.fam.pass) + '</div>' +
+    '</div>' +
+    '<div class="tipbar">家里换了手机、装了新电脑，选「我加入别人的家庭」，把这两个填进去就接上了。</div>' +
+    '<button class="btn" style="width:100%;margin-top:10px" onclick="copyFamCred()">复制家庭码 + 密码</button>';
+  sheet(h);
+}
+function copyFamCred(){
+  if(!famReady()) return;
+  var t = CONF.fam.code + ' ' + CONF.fam.pass;
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(t).then(function(){ toast('复制好了'); }, function(){ toast(t); });
+  } else { toast(t); }
+}
+function famAutoMigrate(){
+  var f = myFam();
+  if(!f) return Promise.resolve(false);
+  var pass = String(Math.floor(1000 + Math.random() * 9000));
+  return famReq('family/new', {name: f.name, pass: pass}).then(function(j){
+    CONF.fam = {code: j.code, pass: j.pass, name: j.name};
+    saveConf();
+    openFamCode(true);
+    return true;
+  }).catch(function(e){ toast('家庭空间没建上：' + e.message); return false; });
+}
 function fams(){ if(!S.fams) S.fams = []; return S.fams; }
 function myFam(){
   if(!S.myFam) return null;
@@ -2232,50 +2306,66 @@ function doFamCreate(){
   var pw = ($('#famPw').value || '').trim();
   if(nm.length < 2){ toast('家庭名字太短了'); return; }
   if(pw.length < 4){ toast('密码至少 4 位'); return; }
-  var f = {
-    id: 'f' + Date.now(),
-    name: nm,
-    pw: hashPw(pw),
-    owner: CONF.user,
-    ts: Date.now(),
-    members: [{ name: CONF.user, role: 'owner', fy: (fyInfo() && fyInfo().email) || '', ts: Date.now() }]
-  };
-  fams().push(f);
-  S.myFam = f.id;
-  save(); push();
-  closeSheet();
-  render();
-  toast('家庭「' + nm + '」建好了');
+  famReq('family/new', {name: nm, pass: pw}).then(function(j){
+    CONF.fam = {code: j.code, pass: j.pass, name: j.name};
+    saveConf();
+    var who = CONF.user || '家长';
+    var f = {
+      id: 'f' + Date.now(),
+      name: nm,
+      pw: hashPw(pw),
+      owner: who,
+      ts: Date.now(),
+      members: [{ name: who, role: 'owner', fy: (fyInfo() && fyInfo().email) || '', ts: Date.now() }]
+    };
+    fams().push(f);
+    S.myFam = f.id;
+    save(); closeSheet(); render();
+    push().then(function(){ openFamCode(true); });
+  }).catch(function(e){ toast('建家庭失败：' + e.message); });
 }
 
 function openFamJoin(){
   sheet('<h2>加入家庭 <button class="close" onclick="closeSheet()">关</button></h2>' +
-    '<div class="frmsec"><i>1</i>家庭密码</div>' +
+    '<div class="frmsec"><i>1</i>家庭码</div>' +
+    '<input id="joinCode" placeholder="8 位，家长在「家庭码」里看" maxlength="12" style="width:100%;text-transform:uppercase">' +
+    '<div class="frmsec"><i>2</i>家庭密码</div>' +
     '<input id="joinPw" placeholder="问家长要" maxlength="20" style="width:100%">' +
-    '<div class="frmsec"><i>2</i>你在这里叫什么</div>' +
+    '<div class="frmsec"><i>3</i>你在这里叫什么</div>' +
     '<input id="joinName" value="' + esc(CONF.user || '') + '" placeholder="比如：秋、妈妈" maxlength="12" style="width:100%">' +
     '<button class="btn" style="width:100%;margin-top:10px" onclick="doFamJoin()">加入</button>');
 }
 function doFamJoin(){
+  var code = ($('#joinCode').value || '').trim().toUpperCase();
   var pw = ($('#joinPw').value || '').trim();
   var nm = ($('#joinName').value || '').trim();
-  if(!pw || !nm){ toast('密码和名字都要填'); return; }
-  var h = hashPw(pw);
-  var hit = fams().filter(function(f){ return f.pw === h; })[0];
-  if(!hit){ toast('密码不对，或这个家庭还没建好'); return; }
-  if(!hit.members) hit.members = [];
-  var ex = hit.members.filter(function(m){ return m.name === nm; })[0];
-  if(ex){ ex.fy = (fyInfo() && fyInfo().email) || ex.fy || ''; }
-  else hit.members.push({ name: nm, role: 'member', fy: (fyInfo() && fyInfo().email) || '', ts: Date.now() });
-  S.myFam = hit.id;
-  CONF.user = nm;
-  CONF.lastName = nm;
-  if(!CONF.role) CONF.role = 'member';
-  save(); saveConf(); push();
-  closeSheet();
-  TAB = (CONF.role === 'cook' ? 'cook' : 'order');
-  render();
-  toast('进了「' + hit.name + '」');
+  if(!code || !pw || !nm){ toast('家庭码、密码、名字都要填'); return; }
+  famReq('family/check', {code: code, pass: pw}).then(function(j){
+    return famReq('family/get', {code: code, pass: pw}).then(function(g){
+      if(g.data){
+        S.ts = 0;                                  // 让这家的数据覆盖本机旧的
+        mergeRemote(g.data);
+        if(g.data.myFam) S.myFam = g.data.myFam;
+      }
+      CONF.fam = {code: code, pass: pw, name: j.name};
+      var f = myFam();
+      if(!f){
+        var nf = {id: 'f' + Date.now(), name: j.name, pw: hashPw(pw), owner: '', ts: Date.now(), members: []};
+        fams().push(nf); S.myFam = nf.id; f = nf;
+      }
+      if(!f.members) f.members = [];
+      var ex = f.members.filter(function(m){ return m.name === nm; })[0];
+      if(ex){ ex.fy = (fyInfo() && fyInfo().email) || ex.fy || ''; }
+      else f.members.push({ name: nm, role: 'member', fy: (fyInfo() && fyInfo().email) || '', ts: Date.now() });
+      CONF.user = nm;
+      CONF.lastName = nm;
+      if(!CONF.role) CONF.role = 'member';
+      save(); saveConf(); closeSheet();
+      TAB = (CONF.role === 'cook' ? 'cook' : 'order');
+      render();
+      push().then(function(){ toast('进了「' + j.name + '」'); });
+    });
+  }).catch(function(e){ toast(e.message || '连不上'); });
 }
 
 function famLeave(){
@@ -2284,8 +2374,9 @@ function famLeave(){
   if(f.owner === CONF.user){ toast('你是家长，不能退出（可以改名）'); return; }
   f.members = (f.members || []).filter(function(m){ return m.name !== CONF.user; });
   S.myFam = '';
-  save(); push(); render();
-  toast('退出家庭了');
+  CONF.fam = '';
+  save(); saveConf(); render();
+  toast('退出家庭了（本机数据还在）');
 }
 function famKick(name){
   var f = myFam();
@@ -2302,7 +2393,13 @@ function famRename(){
   nm = nm.trim();
   if(nm.length < 2){ toast('太短了'); return; }
   f.name = nm;
-  save(); push(); render();
+  save();
+  if(famReady()){
+    famReq('family/meta', {code: CONF.fam.code, pass: CONF.fam.pass, name: nm}).then(function(j){
+      CONF.fam.name = j.name || nm; saveConf();
+    }).catch(function(){});
+  }
+  push(); render();
   toast('改好了');
 }
 
@@ -2458,6 +2555,11 @@ function accCardHTML(){
   if(f){
     h += '<div style="font-size:13px;color:var(--ink2);margin-top:4px">家庭：' + esc(f.name) + ' · ' + (famIsOwner() ? '家长' : '成员') + ' · ' + famMembers().length + ' 人</div>';
   }
+  if(famReady()){
+    h += '<div style="font-size:13px;color:var(--ink2);margin-top:4px">家庭码：<b style="letter-spacing:1px">' + esc(CONF.fam.code) + '</b> · 密码 <b>' + esc(CONF.fam.pass) + '</b></div>';
+  } else if(f){
+    h += '<div style="font-size:13px;color:var(--warn,#c07);margin-top:4px">这个家还没单独存云端，点「家庭码」建一下</div>';
+  }
   h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">';
   if(!fyOn()) h += '<button class="btn mini" onclick="openFyLogin()">绑风月账号</button>';
   else h += '<button class="btn mini gray" onclick="fyLogout()">解绑账号</button>';
@@ -2466,6 +2568,7 @@ function accCardHTML(){
   } else {
     if(famIsOwner()){ h += '<button class="btn mini ghost" onclick="famRename()">改家庭名</button>' + '<button class="btn mini ghost" onclick="famNewPw()">改家庭密码</button>'; }
     else { h += '<button class="btn mini gray" onclick="famLeave()">退出家庭</button>'; }
+    h += '<button class="btn mini ghost" onclick="famReady() ? openFamCode(false) : famAutoMigrate()">家庭码</button>';
     h += '<button class="btn mini ghost" onclick="openFamMembers()">成员</button>';
   }
   h += '</div>';
@@ -2503,8 +2606,15 @@ function doFamNewPw(){
   if(!f || !famIsOwner()){ toast('只有家长能改'); return; }
   var pw = ($('#newFamPw').value || '').trim();
   if(pw.length < 4){ toast('至少 4 位'); return; }
-  f.pw = hashPw(pw);
-  save(); push(); closeSheet(); toast('家庭密码改好了');
+  var done = function(){
+    f.pw = hashPw(pw);
+    if(famReady()) CONF.fam.pass = pw;
+    save(); saveConf(); closeSheet(); toast('家庭密码改好了');
+    push();
+  };
+  if(famReady()){
+    famReq('family/meta', {code: CONF.fam.code, pass: CONF.fam.pass, newPass: pw}).then(done).catch(function(e){ toast('改失败：' + e.message); });
+  } else done();
 }
 function famNewPw(){ openFamPwSet(); }
 
@@ -2515,6 +2625,13 @@ render();
 setTimeout(function(){ checkUpdate(true); }, 4000);
 setSyncState('off', syncOn() ? syncName() : '仅本机');
 if(syncOn()){ pull().then(function(ok){ if(ok) render(); }); }
+else if(myFam() && famIsOwner()){
+  // 老版本用公共同步点的：家长这台机器第一次打开时，把这家人的数据搬到独立空间
+  famAutoMigrate().then(function(ok){
+    if(!ok) return;
+    pull().then(function(){ return push(); }).then(function(){ render(); toast('这个家的数据已经单独存好了'); });
+  });
+}
 setInterval(function(){
   if(!syncOn() || !CONF.role) return;
   if(document.hidden) return;
