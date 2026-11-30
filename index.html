@@ -2198,7 +2198,7 @@ function doFyLogin(){
     if(!CONF.role){ CONF.role = 'owner'; }
     saveConf();
     render();
-    setTimeout(function(){ if(!myFam()) openFamGate(); }, 600);
+    if(!myFam()) setTimeout(function(){ toast('还没建家庭：去「我的」里建一个，家里人才好一起用'); }, 900);
   }).catch(function(e){ toast(e.message || '登录失败'); });
 }
 
