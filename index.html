@@ -930,18 +930,11 @@ function renderLogin(){
   $('#main').innerHTML =
     '<div class="login">' +
       '<h1>' + esc(appName()) + '</h1>' +
-      '<p>填个名字就能用，不用先选身份；点菜、做菜随时切换。</p>' +
+      '<p>用风月账号登录，或者拿家里的「家庭码 + 密码」加入这个家。</p>' +
       '<div class="card" style="text-align:left">' +
-        '<div class="row"><label>名字</label><input id="uname" value="' + esc(CONF.lastName || '') + '" placeholder="比如：妈妈、秋、爸爸" maxlength="12"></div>' +
-        '<div class="row"><label>密码</label><input id="upw" type="password" placeholder="至少 2 位，自己记住" maxlength="20" onkeydown="if(event.key===\'Enter\')doLogin()"></div>' +
-        '<button class="btn" style="width:100%;margin-top:10px" onclick="doLogin()">进来</button>' +
-      '</div>' +
-      '<div class="loginalt">' +
-        '<button onclick="openFyLogin()">用风月账号登录</button>' +
-        '<i></i>' +
-        '<button onclick="openFamJoin()">用家庭码加入别人家</button>' +
-        '<i></i>' +
-        '<button onclick="openForgot()">忘记密码</button>' +
+        '<button class="btn" style="width:100%" onclick="openFyLogin()">用风月账号登录</button>' +
+        '<button class="btn ghost" style="width:100%;margin-top:10px" onclick="openFamJoin()">用家庭码加入这个家</button>' +
+        '<div class="tipbar" style="margin-top:12px">还没有风月账号？先去 <b>fenyuetongqiu.top</b> 注册，回来再登。<br>家里其他人不用注册，拿你给的「家庭码 + 密码」加入就行。</div>' +
       '</div>' +
       '<div class="loginver">' +
         '<span>v' + esc(APP_VERSION) + '</span>' +
@@ -2113,7 +2106,7 @@ function sheet(html){ $('#sheet').innerHTML = html; $('#mask').classList.add('on
 function closeSheet(){ $('#mask').classList.remove('on'); }
 $('#mask').addEventListener('click', function(e){ if(e.target === this) closeSheet(); });
 
-var APP_VERSION = '1.4.1';
+var APP_VERSION = '1.4.2';
 var NUT_R = 'week';
 
 /* ---------- 自检更新 ---------- */
@@ -2191,6 +2184,12 @@ function doFyLogin(){
   }).then(function(){
     closeSheet();
     toast('登录上了：' + fyName());
+    // 老设备：本机有家 + 这个风月账号在家人里 → 直接按家人身份进
+    if(!CONF.user && myFam()){
+      var f = myFam(), em = (fyInfo() && fyInfo().email) || ''
+      var me = (f.members || []).filter(function(m){ return m.fy && em && m.fy === em })[0]
+      if(me){ CONF.user = me.name; CONF.lastName = me.name; CONF.role = CONF.role || 'member'; saveConf(); }
+    }
     if(!CONF.role){ renderLogin(); }
     else { render(); }
     setTimeout(function(){ if(!myFam()) openFamGate(); }, 500);
