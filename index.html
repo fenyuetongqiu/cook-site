@@ -2179,13 +2179,14 @@ function doFyLogin(){
   toast('正在登录…');
   fyCall('login', { account: acc, password: pw }).then(function(j){
     CONF.fy = { token: j.token, email: j.user.email, nick: j.user.name, role: j.user.role, vip: false };
-    var jName = (j.user && j.user.name) || '';
+    CONF.fyNick = (j.user && j.user.name) || '';
     saveConf();
     return fyCheckVip();
   }).then(function(){
     closeSheet();
     toast('登录上了：' + fyName());
     // 老设备：本机有家 + 这个风月账号在家人里 → 直接按家人身份进
+    var jName = CONF.fyNick || (fyInfo() && fyInfo().nick) || '';
     var em = (fyInfo() && fyInfo().email) || '';
     if(myFam()){
       var f = myFam();
