@@ -2106,7 +2106,7 @@ function sheet(html){ $('#sheet').innerHTML = html; $('#mask').classList.add('on
 function closeSheet(){ $('#mask').classList.remove('on'); }
 $('#mask').addEventListener('click', function(e){ if(e.target === this) closeSheet(); });
 
-var APP_VERSION = '1.4.2';
+var APP_VERSION = '1.4.3';
 var NUT_R = 'week';
 
 /* ---------- 自检更新 ---------- */
@@ -2179,20 +2179,26 @@ function doFyLogin(){
   toast('正在登录…');
   fyCall('login', { account: acc, password: pw }).then(function(j){
     CONF.fy = { token: j.token, email: j.user.email, nick: j.user.name, role: j.user.role, vip: false };
+    var jName = (j.user && j.user.name) || '';
     saveConf();
     return fyCheckVip();
   }).then(function(){
     closeSheet();
     toast('登录上了：' + fyName());
     // 老设备：本机有家 + 这个风月账号在家人里 → 直接按家人身份进
-    if(!CONF.user && myFam()){
-      var f = myFam(), em = (fyInfo() && fyInfo().email) || ''
-      var me = (f.members || []).filter(function(m){ return m.fy && em && m.fy === em })[0]
-      if(me){ CONF.user = me.name; CONF.lastName = me.name; CONF.role = CONF.role || 'member'; saveConf(); }
+    var em = (fyInfo() && fyInfo().email) || '';
+    if(myFam()){
+      var f = myFam();
+      var me = (f.members || []).filter(function(m){ return m.fy && em && m.fy === em })[0];
+      if(me){ CONF.user = me.name; CONF.lastName = me.name; CONF.role = me.role || 'member'; }
+      else if(f.owner && jName) { CONF.user = CONF.user || f.owner; CONF.role = CONF.role || 'owner'; }
     }
-    if(!CONF.role){ renderLogin(); }
-    else { render(); }
-    setTimeout(function(){ if(!myFam()) openFamGate(); }, 500);
+    // 新设备/没身份：用风月账号的名字直接进（后面再建家或加入）
+    if(!CONF.user){ CONF.user = jName || '家长'; CONF.lastName = CONF.user; }
+    if(!CONF.role){ CONF.role = 'owner'; }
+    saveConf();
+    render();
+    setTimeout(function(){ if(!myFam()) openFamGate(); }, 600);
   }).catch(function(e){ toast(e.message || '登录失败'); });
 }
 
